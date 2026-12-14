@@ -235,6 +235,11 @@ gives Kibana its own `kibana_system` password), and the Streamlit UI.
 UI → http://localhost:8501 · Kibana → http://localhost:5601 (log in as `elastic`).
 Every port is bound to `127.0.0.1`, and Redis is not published on the host at all.
 
+The app connects to Elasticsearch and Redis only at the hosts set in `ELASTICSEARCH_HOST` and
+`REDIS_HOST` (docker-compose sets `elasticsearch` and `redis`; outside Docker both default to
+`localhost`). If either can't be reached, the app stops with an error naming the host and the
+settings to check.
+
 > **Upgrading from the earlier Elasticsearch 7.11 setup?** Elasticsearch 9 cannot open 7.x
 > data, so the stack now uses a new data volume (`elasticsearch9-data`) and the index must be
 > rebuilt once with step 4 below. The old volume is left untouched; delete it when you no

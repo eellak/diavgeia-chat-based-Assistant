@@ -2,7 +2,7 @@ import logging
 import os
 
 from dotenv import load_dotenv
-from elasticsearch import Elasticsearch, ConnectionError
+from elasticsearch import Elasticsearch, NotFoundError
 
 import vertexai
 from vertexai.generative_models import GenerativeModel, GenerationConfig
@@ -78,33 +78,30 @@ class DiaygeiaBot:
         self.index_name = name
 
         es_host = os.getenv("ELASTICSEARCH_HOST", "localhost")
+        es_user = os.getenv("ELASTICSEARCH_USER", "elastic")
         es_password = os.getenv("ELASTICSEARCH_PASSWORD") or os.getenv("ELASTIC_PASSWORD")
-        es_auth = (os.getenv("ELASTICSEARCH_USER", "elastic"), es_password) if es_password else None
+        es_auth = (es_user, es_password) if es_password else None
+        # Connect only to the configured host. If it can't be used, stop here with a
+        # clear error instead of trying another host with the same credentials.
+        self.client = Elasticsearch(
+            hosts=[{"scheme": "http", "host": es_host, "port": 9200}],
+            basic_auth=es_auth,
+            request_timeout=30,
+            max_retries=10,
+            retry_on_timeout=True,
+        )
+        # Check with a request on the index itself, so a user with read access to
+        # this index only is enough (no cluster-wide rights needed).
         try:
-            self.client = Elasticsearch(
-                hosts=[{"scheme": "http", "host": es_host, "port": 9200}],
-                basic_auth=es_auth,
-                request_timeout=30,
-                max_retries=10,
-                retry_on_timeout=True,
-            )
-            if not self.client.ping():
-                if es_host == "localhost":
-                    self.logger.warning("Failed to connect to localhost:9200, trying elasticsearch:9200...")
-                    self.client = Elasticsearch(
-                        hosts=[{"scheme": "http", "host": "elasticsearch", "port": 9200}],
-                        basic_auth=es_auth,
-                        request_timeout=30,
-                        max_retries=10,
-                        retry_on_timeout=True,
-                    )
-                    if not self.client.ping():
-                        raise ValueError("Connection to Elasticsearch failed")
-                else:
-                    raise ValueError("Connection to Elasticsearch failed")
-        except ConnectionError as e:
-            self.logger.error(f"Failed to connect to Elasticsearch: {e}")
-            raise
+            self.client.count(index=self.index_name)
+        except NotFoundError:
+            self.logger.warning(f"Index '{self.index_name}' not found on {es_host}:9200 — "
+                                "populate it first (README, step 4).")
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError(
+                f"Cannot use Elasticsearch at {es_host}:9200 as user '{es_user}' "
+                f"({type(e).__name__}). Check ELASTICSEARCH_HOST, ELASTICSEARCH_USER "
+                "and ELASTICSEARCH_PASSWORD.") from e
 
     def get_context(self, question: str, k: int = NUM_RESULTS):
         search_query = {"match": {"content": question}}
@@ -150,8 +147,6 @@ class DiaygeiaBot:
         return docs[:k]
 
     def get_llm_response(self, question, history, context):
-        self.logger.warning(f"History: {history}")
-
         if gemini_model is None:
             raise RuntimeError("Gemini not configured. Set GOOGLE_CLOUD_PROJECT and credentials.")
 
@@ -216,7 +211,6 @@ class DiaygeiaBot:
         # Tier 0 retrieval (multi-field + subject boost). Search on the question alone —
         # prepending history pollutes BM25; history is still used for generation below.
         context_results = self.get_context_multi(question)
-        self.logger.warning(f"History: {history}")
         if not context_results:
             # Grounding: nothing retrieved → say so instead of hallucinating.
             completion = grounding.INSUFFICIENT
