@@ -1,10 +1,17 @@
-# Never bake secrets or local runtime state into the image.
+# Allow-list: only what the image needs is sent to the build (see the COPY lines in the
+# Dockerfile): the Python code, the UI's images and theme, and requirements.txt.
+# Everything else (.env, secrets/, JSON, the notebook, local data) never reaches it.
 # (secrets/gcp-sa.json is bind-mounted at runtime by docker-compose.yml instead.)
-.env
-secrets/
-streamlit_ui/conversations.json
+# If the app ever needs another kind of file at runtime, add it here.
+*
+!requirements.txt
+!diaygeia/**/*.py
+!streamlit_ui/**/*.py
+!streamlit_ui/assets/
+!.streamlit/config.toml
 
-# Not needed at runtime
-.git/
-**/__pycache__/
+# The organisation-name cache, if you've warmed it (public data from the Diavgeia
+# OpenData API; see "Structured queries" in the README).
+!diaygeia/aggregation/.diavgeia_cache/*.json
+
 **/.DS_Store

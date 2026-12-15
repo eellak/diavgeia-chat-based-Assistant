@@ -31,8 +31,10 @@ COPY requirements.txt .
 # Install the dependencies
 RUN --mount=type=cache,target=/root/.cache pip install -r requirements.txt
 
-# Copy the current directory contents into the container at /app
-COPY . /app
+# Copy only what the app needs into /app (.dockerignore keeps everything else out)
+COPY diaygeia/ /app/diaygeia/
+COPY streamlit_ui/ /app/streamlit_ui/
+COPY .streamlit/config.toml /app/.streamlit/config.toml
 WORKDIR /app
 
 # Expose port 8000 for the Flask app

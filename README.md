@@ -60,7 +60,7 @@ with the steps in [Running](#running). It includes:
 ├── Dockerfile                    Image used by docker-compose
 ├── docker-compose.yml            redis + elasticsearch + kibana + streamlit (auth on, localhost-only)
 ├── .env.example                  Template for the service passwords (copy to .env)
-├── .dockerignore                 Keeps .env / secrets/ out of the Docker image
+├── .dockerignore                 Allow-list of the files that go into the Docker image
 ├── requirements.txt              Python deps
 └── .gitignore
 ```
@@ -127,6 +127,9 @@ from diaygeia.aggregation import diavgeia_lookup as lk
 es = Elasticsearch("http://localhost:9200", basic_auth=("elastic", os.environ["ELASTIC_PASSWORD"]))
 lk.warm_org_cache(es, "diaygeia")
 ```
+
+The cache is copied into the UI image when it's built, so rebuild the image afterwards:
+`docker compose up -d --build streamlit`.
 
 Only counting/filtering is supported — the dataset metadata has no monetary amounts,
 so "total spent" sums are out of scope.
@@ -296,8 +299,10 @@ docker compose exec streamlit python diaygeia/txt_to_index.py
   shared on disk, and the session id is generated server-side (never taken from the
   URL). The bot's per-session history in Redis is stored under `session:<uuid>` keys
   (only well-formed UUIDs are accepted) and expires after 24 h (`SESSION_TTL_SECONDS`).
-- **No secrets in images.** `.dockerignore` keeps `.env` and `secrets/` out of the
-  Docker image; the GCP key is mounted at runtime instead.
+- **No secrets in images.** The image is built from an explicit file list: the Python
+  code, the UI's images and theme, `requirements.txt` and, if you've warmed it, the
+  organisation-name cache (`.dockerignore` is an allow-list). `.env`, `secrets/` and
+  any other local files never reach it; the GCP key is mounted at runtime instead.
 - **Deploying publicly?** Don't publish the service ports. Put the UI behind a reverse
   proxy with TLS (and authentication if access should be restricted), and keep
   Elasticsearch and Redis on the internal network.
