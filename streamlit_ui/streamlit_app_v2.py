@@ -12,6 +12,7 @@ PROJECT_ROOT = SCRIPT_DIR.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 import streamlit as st
+import logging
 import uuid
 import time
 from datetime import datetime
@@ -27,6 +28,7 @@ from diaygeia import grounding
 # Setup
 # ----------------------------------------------------------------------------
 load_dotenv(PROJECT_ROOT / ".env")
+logger = logging.getLogger("diaygeia.ui")
 
 _user_avatar_path = SCRIPT_DIR / "assets" / "user_icon.png"
 _bot_avatar_path = SCRIPT_DIR / "assets" / "bot_icon.png"
@@ -587,8 +589,10 @@ def run_bot_turn(prompt: str):
                 "sources": context_results,
             })
             save_current_conversation()
-        except Exception as e:
-            error_message = f"❌ **Σφάλμα:** {str(e)}"
+        except Exception:
+            # The details go to the server log (docker compose logs streamlit), not to the visitor.
+            logger.exception("Chat turn failed")
+            error_message = "❌ **Σφάλμα:** Κάτι πήγε στραβά. Δοκίμασε ξανά σε λίγο."
             message_placeholder.markdown(error_message)
             st.session_state.messages.append({"role": "assistant", "content": error_message})
 

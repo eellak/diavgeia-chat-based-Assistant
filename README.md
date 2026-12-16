@@ -334,6 +334,8 @@ ELASTICSEARCH_PASSWORD="$ES_LOADER_PASSWORD" docker compose exec -e ELASTICSEARC
   code, the UI's images and theme, `requirements.txt` and, if you've warmed it, the
   organisation-name cache (`.dockerignore` is an allow-list). `.env`, `secrets/` and
   any other local files never reach it; the GCP key is mounted at runtime instead.
+- **Generic error messages.** When something fails, visitors see only a short generic
+  message; the details go to the server log (`docker compose logs streamlit`).
 - **Deploying publicly?** Don't publish the service ports. Put the UI behind a reverse
   proxy with TLS (and authentication if access should be restricted), and keep
   Elasticsearch and Redis on the internal network.

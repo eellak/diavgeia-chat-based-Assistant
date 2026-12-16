@@ -9,3 +9,9 @@ primaryColor = "#4F46E5"
 backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F5F7FB"
 textColor = "#1F2937"
+
+# If the app fails unexpectedly (e.g. a service is unreachable when the page loads),
+# show visitors Streamlit's generic error message; the details go to the server log only
+# (docker compose logs streamlit).
+[client]
+showErrorDetails = false
