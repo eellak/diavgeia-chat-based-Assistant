@@ -1,7 +1,8 @@
 services:
 
   # Secrets come from .env (gitignored) — copy .env.example to .env and fill it in.
-  # Compose refuses to start while ELASTIC_PASSWORD / KIBANA_PASSWORD / REDIS_PASSWORD are unset.
+  # Compose refuses to start while any password in .env.example is unset. Passwords reach
+  # the services through environment variables or stdin, never on a command line.
   #
   # Network exposure: Redis has NO host port (reachable only on the internal Docker
   # network); the other services are published on 127.0.0.1 only. To serve the UI
@@ -10,7 +11,17 @@ services:
   redis:
     container_name: redis
     image: redis:8.10.2
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env (see .env.example)}"]
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env (see .env.example)}
+    # redis-server reads its password as config from stdin ("-"); the image's entrypoint
+    # still starts it as the unprivileged redis user.
+    command:
+      - sh
+      - -c
+      - |
+        exec docker-entrypoint.sh redis-server - <<EOF
+        requirepass "$${REDIS_PASSWORD}"
+        EOF
     volumes:
       - redis_data:/data
 
@@ -37,25 +48,30 @@ services:
       - elasticsearch9-data:/usr/share/elasticsearch/data
       - elasticsearch-logs:/usr/share/elasticsearch/logs
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS -u \"elastic:$${ELASTIC_PASSWORD}\" \"http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s\" >/dev/null"]
+      # curl reads the login from stdin (-K -), not from its command line.
+      test:
+        - CMD-SHELL
+        - >-
+          printf 'user = "elastic:%s"\n' "$${ELASTIC_PASSWORD}" |
+          curl -fsS -K - "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s" >/dev/null
       interval: 10s
       timeout: 10s
       retries: 30
 
-  # One-shot: Kibana 8+ may not log in as the 'elastic' superuser, so give its own
-  # built-in 'kibana_system' user the password from .env, then exit.
+  # One-shot, each time the stack starts (docker/es-setup.sh): gives Kibana's built-in
+  # 'kibana_system' user its password (Kibana 8+ may not log in as the 'elastic'
+  # superuser) and creates the app's read-only user and the loader user, then exits.
   setup:
     container_name: es-setup
     image: docker.elastic.co/elasticsearch/elasticsearch:9.5.5
     environment:
       - ELASTIC_PASSWORD=${ELASTIC_PASSWORD:?Set ELASTIC_PASSWORD in .env (see .env.example)}
       - KIBANA_PASSWORD=${KIBANA_PASSWORD:?Set KIBANA_PASSWORD in .env (see .env.example)}
-    command:
-      - bash
-      - -c
-      - |
-        until curl -fsS -o /dev/null -u "elastic:$${ELASTIC_PASSWORD}" -X POST "http://elasticsearch:9200/_security/user/kibana_system/_password" -H "Content-Type: application/json" -d "{\"password\":\"$${KIBANA_PASSWORD}\"}"; do echo "waiting for Elasticsearch..."; sleep 5; done
-        echo "kibana_system password set"
+      - ES_APP_PASSWORD=${ES_APP_PASSWORD:?Set ES_APP_PASSWORD in .env (see .env.example)}
+      - ES_LOADER_PASSWORD=${ES_LOADER_PASSWORD:?Set ES_LOADER_PASSWORD in .env (see .env.example)}
+    volumes:
+      - ./docker/es-setup.sh:/usr/local/bin/es-setup.sh:ro
+    command: ["bash", "/usr/local/bin/es-setup.sh"]
     depends_on:
       elasticsearch:
         condition: service_healthy
@@ -81,8 +97,9 @@ services:
       dockerfile: ./Dockerfile
     environment:
       - ELASTICSEARCH_HOST=elasticsearch
-      - ELASTICSEARCH_USER=elastic
-      - ELASTICSEARCH_PASSWORD=${ELASTIC_PASSWORD:?Set ELASTIC_PASSWORD in .env (see .env.example)}
+      # The app's own user (created by the setup service): it can only read the index.
+      - ELASTICSEARCH_USER=diaygeia_app
+      - ELASTICSEARCH_PASSWORD=${ES_APP_PASSWORD:?Set ES_APP_PASSWORD in .env (see .env.example)}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env (see .env.example)}
@@ -98,6 +115,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+      setup:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:8501:8501"
     command: streamlit run streamlit_ui/streamlit_app_v2.py --server.address=0.0.0.0 --server.port=8501

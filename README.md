@@ -59,6 +59,7 @@ with the steps in [Running](#running). It includes:
 ├── Diaygeia.ipynb                Data-processing notebook
 ├── Dockerfile                    Image used by docker-compose
 ├── docker-compose.yml            redis + elasticsearch + kibana + streamlit (auth on, localhost-only)
+├── docker/es-setup.sh            One-shot setup: Kibana's password + the app and loader Elasticsearch users
 ├── .env.example                  Template for the service passwords (copy to .env)
 ├── .dockerignore                 Allow-list of the files that go into the Docker image
 ├── requirements.txt              Python deps
@@ -118,13 +119,13 @@ Examples that now get exact, grounded answers:
 
 **Name resolution needs a warm cache.** After indexing, resolve the organisation ids
 present in your index once (idempotent; cached to a gitignored `.diavgeia_cache/`),
-with `ELASTIC_PASSWORD` exported from your `.env`:
+with `ES_APP_PASSWORD` exported from your `.env` (the app's read-only user is enough):
 
 ```python
 import os
 from elasticsearch import Elasticsearch
 from diaygeia.aggregation import diavgeia_lookup as lk
-es = Elasticsearch("http://localhost:9200", basic_auth=("elastic", os.environ["ELASTIC_PASSWORD"]))
+es = Elasticsearch("http://localhost:9200", basic_auth=("diaygeia_app", os.environ["ES_APP_PASSWORD"]))
 lk.warm_org_cache(es, "diaygeia")
 ```
 
@@ -224,7 +225,7 @@ template and fill in strong random values (compose refuses to start without them
 
 ```bash
 cp .env.example .env
-openssl rand -hex 24      # run three times: one value each for ELASTIC_PASSWORD, KIBANA_PASSWORD, REDIS_PASSWORD
+openssl rand -hex 24      # run five times: one value for each password in .env
 ```
 
 ### 3. Build and start the stack
@@ -233,15 +234,24 @@ openssl rand -hex 24      # run three times: one value each for ELASTIC_PASSWORD
 docker compose up --build
 ```
 
-This brings up Redis 8.10, Elasticsearch 9.5 and Kibana 9.5 (a one-shot `setup` step first
-gives Kibana its own `kibana_system` password), and the Streamlit UI.
+This brings up Redis 8.10, Elasticsearch 9.5 and Kibana 9.5, and the Streamlit UI.
 UI → http://localhost:8501 · Kibana → http://localhost:5601 (log in as `elastic`).
 Every port is bound to `127.0.0.1`, and Redis is not published on the host at all.
+
+First, a one-shot `setup` step ([`docker/es-setup.sh`](docker/es-setup.sh)) gives Kibana its
+own `kibana_system` password and creates two Elasticsearch users with only the rights they
+need: `diaygeia_app`, which the UI uses and which can only read the `diaygeia` index, and
+`diaygeia_loader`, which the indexing scripts in step 4 use and which can only create and
+fill that index.
 
 The app connects to Elasticsearch and Redis only at the hosts set in `ELASTICSEARCH_HOST` and
 `REDIS_HOST` (docker-compose sets `elasticsearch` and `redis`; outside Docker both default to
 `localhost`). If either can't be reached, the app stops with an error naming the host and the
 settings to check.
+
+> **Upgrading from an earlier version?** Add `ES_APP_PASSWORD` and `ES_LOADER_PASSWORD` to
+> your `.env` (see `.env.example`), then run `docker compose up -d --build`: the setup step
+> creates the two users on your existing Elasticsearch, and your index is kept.
 
 > **Upgrading from the earlier Elasticsearch 7.11 setup?** Elasticsearch 9 cannot open 7.x
 > data, so the stack now uses a new data volume (`elasticsearch9-data`) and the index must be
@@ -260,7 +270,8 @@ the page once and accept the terms, then authenticate with a Hugging Face token.
 With the stack running (Elasticsearch on `localhost:9200`, password-protected):
 
 ```bash
-set -a; source .env; set +a          # export ELASTIC_PASSWORD for the host-side scripts
+set -a; source .env; set +a          # load the passwords from .env into this shell
+export ELASTICSEARCH_USER=diaygeia_loader ELASTICSEARCH_PASSWORD="$ES_LOADER_PASSWORD"   # log in as the loader user
 pip install datasets                 # already in requirements.txt / the image — needed only when running on the host
 huggingface-cli login                # or: export HF_TOKEN=hf_xxx
 
@@ -281,10 +292,11 @@ Elasticsearch, and `--help` for all options.
 
 **Option B — index your own `.txt` files.**
 Mount a folder of `.txt` decisions into the running container and run the
-original indexer (adjust the hardcoded `path` at the top of the script first):
+original indexer as the loader user (adjust the hardcoded `path` at the top of the script first):
 
 ```bash
-docker compose exec streamlit python diaygeia/txt_to_index.py
+set -a; source .env; set +a
+ELASTICSEARCH_PASSWORD="$ES_LOADER_PASSWORD" docker compose exec -e ELASTICSEARCH_USER=diaygeia_loader -e ELASTICSEARCH_PASSWORD streamlit python diaygeia/txt_to_index.py
 ```
 
 ---
@@ -292,7 +304,12 @@ docker compose exec streamlit python diaygeia/txt_to_index.py
 ## Security
 
 - **Authentication on.** Elasticsearch and Redis require passwords, set in `.env`
-  (gitignored). The app, Kibana and the host-side scripts read them from the environment.
+  (gitignored). The app, Kibana and the host-side scripts read them from the environment,
+  and no password is passed on a command line.
+- **Least privilege.** The app connects to Elasticsearch as `diaygeia_app`, which can only
+  read the `diaygeia` index; the indexing scripts use `diaygeia_loader`, which can only
+  create and fill that index. The `elastic` superuser is used only by the setup step and
+  to log in to Kibana.
 - **No exposed services.** Redis is reachable only on the internal Docker network;
   Elasticsearch, Kibana and the UI listen on `127.0.0.1` only.
 - **Isolated sessions.** Each browser session sees only its own chats — nothing is
