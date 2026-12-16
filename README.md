@@ -253,6 +253,18 @@ settings to check.
 > your `.env` (see `.env.example`), then run `docker compose up -d --build`: the setup step
 > creates the two users on your existing Elasticsearch, and your index is kept.
 
+> **Upgrading from a version older than October 2026?** Those versions kept each chat in
+> Redis under its bare session id, with no expiry, and the current app never reads or
+> removes those keys. After `docker compose up -d --build`, count them, then delete them:
+>
+> ```bash
+> docker compose exec streamlit python -m diaygeia.session.cleanup_old_chats
+> docker compose exec streamlit python -m diaygeia.session.cleanup_old_chats --delete
+> ```
+>
+> A key is deleted only if its value is one of this app's old chats, so keys of other
+> applications in the same Redis are left alone.
+
 > **Upgrading from the earlier Elasticsearch 7.11 setup?** Elasticsearch 9 cannot open 7.x
 > data, so the stack now uses a new data volume (`elasticsearch9-data`) and the index must be
 > rebuilt once with step 4 below. The old volume is left untouched; delete it when you no
@@ -316,6 +328,8 @@ ELASTICSEARCH_PASSWORD="$ES_LOADER_PASSWORD" docker compose exec -e ELASTICSEARC
   shared on disk, and the session id is generated server-side (never taken from the
   URL). The bot's per-session history in Redis is stored under `session:<uuid>` keys
   (only well-formed UUIDs are accepted) and expires after 24 h (`SESSION_TTL_SECONDS`).
+  Chats kept by versions older than October 2026 don't expire; remove them once with the
+  cleanup in [step 3 of Running](#3-build-and-start-the-stack).
 - **No secrets in images.** The image is built from an explicit file list: the Python
   code, the UI's images and theme, `requirements.txt` and, if you've warmed it, the
   organisation-name cache (`.dockerignore` is an allow-list). `.env`, `secrets/` and
